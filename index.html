@@ -2330,9 +2330,95 @@ const KS_PSPLIT=new Set('을 를 의 과 와 는'.split(' ')); // 붙인 낱말 
 const KS_ATTACH=new Set('의 을 를 은 는 이 가 에 과 와 로 도 만 에서 으로 에게 에는 에도 까지 부터 보다 처럼 이며 이고 이나 이라 입니다 합니다 니다 습니다 하여 하고 하며 하는 하기 하였 했다 했습니다 한다 함 됨 임 할 한 될 된 되는 하게 되어 되었 하였습니다 되었습니다'.split(' '));
 const KS_P1=/^[의을를은는이가에과와로도만]$/;
 const KS_VERB=/^(하여|하였|하고|하며|하오|하니|하므로|하겠|하기|하는|하도록|하면|하시|합니|했|되어|되었|되고|되며|되는|되도록|되면|됩니|됐|된다|한다)[가-힣]*$/; // 명사 뒤 '하다·되다' 붙이기
+/* 사전 기반 한글 띄어쓰기 — 8만 낱말 사전(kodict.txt) + 조사·어미 규칙으로 가장 그럴듯하게 나누기.
+   어절 = 낱말(+낱말) + 조사·어미. 조사는 받침에 맞을 때만(이/가·을/를·은/는·과/와·으로/로),
+   의존명사(수·것·때·후…)와 보조용언(주다·드리다)은 띄움. 원래 띄어쓰기를 되도록 그대로 두고, OCR이 낱자로
+   벌려 놓았거나 다 붙여 놓은 곳만 다시 나눈다. 사전을 불러오기 전에는 예전 규칙으로 정리. */
+const KS2={};
+(function(){
+const P='이 가 을 를 은 는 의 에 에서 에게 께 께서 로 으로 와 과 도 만 까지 부터 보다 처럼 마다 조차 라도 이나 나 이라 라 이며 며 이고 고 에는 에도 에서는 에서도 으로는 으로도 로는 로도 로서 으로서 로써 으로써 와의 과의 에의 에서의 으로의 로의 만을 만이 만은 까지의 까지는 부터는 이란 란 이라는 라는 인 이다 입니다 이었다 였다 이므로 이니 이었던 밖에 뿐 께서는 한테 들 들은 들이 들을 들의 들에게 님 님의 님께 화 적 적인 적으로 적이  '.split(' ');
+const V=[];const vb={'하':'다 여 였 고 며 면 니 오니 므로 는 기 게 지 도록 고자 려고 려면 여야 였으며 였고 였던 던 신 시 십시오 시기 시고 시며 시는 시면 시어 셔서 자 여도 더라도 는데 지만 기로 기에 기를 기는 기도 였음 는지 겠습니다 겠다 겠고 오며 오니 여서'.split(' ').map(x=>'하'+x)};
+V.push(...vb['하'],'한','할','함','합니다','합니까','했다','했습니다','했으며','했고','했던','했음','해','해서','해야','해도','해주시기','한다','한다는','함을','함에','함으로','함으로써','할지','한지','한데','합시다','했는지','하였습니다','하였다',
+ '된다','됩니다','되었다','됐다','되었습니다','됐습니다','되고','되며','되어','돼','돼서','되면','되니','되는','된','될','됨','됨을','되기','되게','되지','되도록','되어야','돼야','되었으며','되었고','되었던','되던','되므로','되는지','될지','되었음',
+ '시키다','시킨다','시킵니다','시키고','시켜','시키는','시킨','시킬','시켰다','시키기',
+ '드립니다','드리며','드리고','드린','드릴','받은','받는','받아','받고','받을','당한','당하여');
+KS2.PS=new Set(P);
+KS2.NEEDJ=new Set('이 을 은 과 으로 으로서 으로써 으로는 으로도 으로의 이다 이며 이고 이나 이라 이란 이라는 이었다 이므로 이니 이었던 과의'.split(' '));
+KS2.NOJ=new Set('가 를 는 와 로서 로써 로는 로도 로의 였다 며 고 나 라 란 라는 와의'.split(' '));
+KS2.jong=ch=>{const c=ch.charCodeAt(0)-0xAC00;return c>=0&&c<11172?c%28:-1};
+KS2.agree=(prevCh,x)=>{const j=KS2.jong(prevCh);if(j<0)return true;if(KS2.NEEDJ.has(x))return j>0;if(KS2.NOJ.has(x))return j===0;if(x==='로')return j===0||j===8;if(x==='으로')return j>0&&j!==8;return true};KS2.PCHAIN=new Set('에 에서 으로 로 와 과 까지 부터 만 께 에게 한테 들 화 적 이라 라 에게서 께서 보다 처럼 마다'.split(' '));KS2.VS=new Set(V);KS2.SUF=new Set([...P,...V]);KS2.MAXS=Math.max(...[...KS2.SUF].map(s=>s.length));
+KS2.ONE=new Set('집 물 불 돈 밥 땅 길 산 강 말 글 몸 손 발 눈 코 입 꽃 책 표 칸 값 맛 힘 법 배 문 창 방 상 판 실 국 팀 처 청 관 소 단 반 동 리 읍 면 군 도 것 수 때 바 데 곳 줄 뿐 귀 각 및 등 시 위 안 밖 앞 뒤 옆 속 중 간 내 외 전 후 건 개 명 원 부 차 회 약 총 또 더 꼭 잘 못 왜 좀 곧 늘 첫 새 헌 온 할 한 될 된 그 이 저 제 본 동 당 현 전 구 신 그 날 해 달 주 일 년 월 분 초 층 호 번 쪽 장 권 매 대'.split(' '));
+})();
+KS2.dict=new Set('준영구 반영구 영구 서울특별시 특별시 광역시 특별자치시 특별자치도 자치구 구청장 자치구청장 총무과 총무과장 개인정보 중요기록물 종이기록물 기록물 추진계획 시행일자 정보공개 디지털화 접수일 처리기한 협조전 붙임 끝 수신자 발신 경유 참조 결재 전결 대결 기안자 검토자 협조자 시행 접수 우편번호 주소 전화 전송 홈페이지 공개 비공개 부분공개'.split(' '));KS2.COMP=1.15;KS2.BASE=0.25;
+KS2.isWord=w=>KS2.dict.has(w)||(w.length===1&&KS2.ONE.has(w));
+// 어절 하나의 비용: (사전 낱말)(+사전 낱말…)(+조사·어미…)
+KS2.parse=function(e){
+  const n=e.length,INF=1e9,stem=new Array(n+1).fill(INF),stemL=new Array(n+1).fill(0),stemLast=new Array(n+1).fill(''),suf=new Array(n+1).fill(INF);stem[0]=0;
+  for(let i=0;i<n;i++){
+    if(stem[i]<INF){
+      for(let j=i+1;j<=Math.min(n,i+8);j++){const w=e.slice(i,j);
+        if(KS2.isWord(w)){const c=stem[i]+(i===0?0:(stemL[i]>=2&&w.length>=2?KS2.COMP:9))+(w.length===2?0.05:0);if(c<stem[j]){stem[j]=c;stemL[j]=w.length;stemLast[j]=w}}}
+      // 모르는 글자 (이름 등)
+      const c=stem[i]+1.6;if(c<stem[i+1]){stem[i+1]=c;stemL[i+1]=2;stemLast[i+1]=''}
+    }
+  }
+  // 조사·어미: 줄기 뒤에 최대 3개.
+  //  · 용언 어미(하여·합니다…)는 줄기 바로 뒤에만 (조사·어미 뒤 X, 줄기가 이미 '해야·한' 같은 용언 꼴이면 X) — 예외: 화 뒤
+  //  · 조사 뒤 조사는 이어질 수 있는 것만 (에서+는, 으로+는, 들+이 …)
+  let best=stem[n];
+  const sfx=(i,k,c,prevX)=>{if(i===n){best=Math.min(best,c);return}if(k>=3)return;
+    for(let j=i+1;j<=Math.min(n,i+KS2.MAXS);j++){const x=e.slice(i,j);
+      if(KS2.PS.has(x)&&(k===0||KS2.PCHAIN.has(prevX))&&KS2.agree(e[i-1],x))sfx(j,k+1,c+0.05,x);
+      else if(KS2.VS.has(x)&&(k===0?!KS2.VS.has(stemLast[i])&&!(stemLast[i].length>=2&&/[어아여려러워해줘춰겨녀혀서내개래새셔쳐펴켜져]$/.test(stemLast[i])):prevX==='화'))sfx(j,k+1,c+0.03,x)}};
+  for(let i=1;i<n;i++)if(stem[i]<INF)sfx(i,0,stem[i],'');
+  // 조사·어미만으로 된 어절은 큰 벌점 (앞말에 붙여야 함)
+  if(best>=INF)sfx(0,0,3,'');
+  if(/(니다|니까)$/.test(e)&&n<=6&&best>=1.6&&!/[할한될된는을]?(수|것)(있|없|이|입)/.test(e))best=Math.min(best,0.6); // 모르는 동사 + 습니다
+  if(n===1&&best<INF)best+=0.05; // 한 글자 어절은 조금 덜 좋게
+  return best;
+};
+KS2.space=function(line){
+  // 조각: 한글 덩어리 / 그 밖의 덩어리, 앞 칸이 띄어쓰기(sp)인지 붙음인지
+  const pcs=[];String(line).replace(/\s+/g,' ').trim().split(' ').filter(Boolean).forEach((w,wi)=>{
+    (w.match(/[가-힣]+|[^가-힣]+/g)||[]).forEach((x,k)=>pcs.push({x,ko:/^[가-힣]/.test(x),sp:wi>0&&k===0}))});
+  let out='';
+  for(let i=0;i<pcs.length;){
+    const p=pcs[i];
+    if(!p.ko){ // 한글 바로 뒤에 숫자가 붙어 있으면(오전9시) 낱말이 끝난 경우 띄움
+      if(!p.sp&&i>0&&pcs[i-1].ko&&/^\d/.test(p.x)){const prevW=out.split(' ').pop().replace(/[^가-힣]/g,'');if(prevW.length>=2&&KS2.parse(prevW)<1&&!/(제|약|총|만|각|매|단|최|초|차|및)$/.test(prevW))out+=' '}
+      out+=(p.sp?' ':'')+p.x;i++;continue}
+    const reg=[p];let j=i+1;while(j<pcs.length&&pcs[j].ko&&pcs[j].sp){reg.push(pcs[j]);j++}
+    out+=(p.sp?' ':'')+KS2.region(reg.map(r=>({h:'',c:r.x,t:''})));i=j}
+  return out;
+};
+KS2.region=function(reg){
+  const s=reg.map(r=>r.c).join(''),n=s.length,cut=new Array(n+1).fill(false),single=new Array(n+1).fill(false);let p=0;
+  reg.forEach((r,k)=>{p+=r.c.length;if(k<reg.length-1){cut[p]=true;const nx=reg[k+1].c;
+    // OCR이 떼어 놓은 자리: 낱자끼리 / 뒤가 조사·어미 / 뒤가 '니다' 같은 끝 조각 → 붙여도 거의 비용 없음
+    single[p]=(r.c.length===1&&nx.length===1)?0.05:(nx.length===1||KS2.SUF.has(nx)||/^(니다|습니다|니까|세요|시오|시기)/.test(nx)||/^(서|서는|서도|서의|서만|게는|게서)$/.test(nx))?0.15:1.1}});
+  const memo=new Map(),ec=(a,b)=>{const k=a+','+b;if(!memo.has(k))memo.set(k,KS2.BASE+KS2.parse(s.slice(a,b)));return memo.get(k)};
+  const longRun=reg.length===1&&n>=6; // 띄어쓰기가 하나도 없는 긴 글: 원래 붙임을 믿지 않음
+  const best=new Array(n+1).fill(Infinity),prev=new Array(n+1).fill(-1);best[0]=0;
+  for(let i=1;i<=n;i++)for(let j=Math.max(0,i-14);j<i;j++){
+    if(best[j]===Infinity)continue;let c=best[j]+ec(j,i);
+    for(let g=j+1;g<i;g++)if(cut[g])c+=single[g]; // 원래 띄어 쓴 곳을 붙이면
+    if(i<n&&!cut[i])c+=longRun?0.05:1.2;                                // 원래 붙어 있던 곳을 띄우면
+    if(c<best[i]){best[i]=c;prev[i]=j}}
+  const parts=[];for(let i=n;i>0;i=prev[i])parts.unshift(s.slice(prev[i],i));
+  parts[0]=reg[0].h+parts[0];parts[parts.length-1]+=reg[reg.length-1].t;return parts.join(' ');
+};
+
+KS2.ready=false;KS2.loading=null;
+function refreshSelPrev(){if(!$('#selPop')?.hidden&&SEL.edited==null)SEL.prevFn?.()}
+KS2.load=function(){if(KS2.loading)return KS2.loading;
+  KS2.loading=fetch(window.WEB?'app/static/kodict.txt':'/kodict.txt').then(r=>r.ok?r.text():Promise.reject(r.status)).then(t=>{
+    t.split('\n').forEach(w=>{if(w&&w[0]!=='#')KS2.dict.add(w.trim())});KS2.ready=KS2.dict.size>1000;
+    if(KS2.ready&&typeof refreshSelPrev==='function')refreshSelPrev()}).catch(()=>{KS2.loading=null});return KS2.loading};
+
 function jong(ch){const n=ch.charCodeAt(0)-0xAC00;return n>=0&&n<11172?n%28:-1}
 function korSpace(line){
   let l=String(line).replace(/[ \t\u3000]+/g,' ').replace(/ *([ㆍ·]) */g,' $1 ').trim();if(!l)return l;
+  if(KS2.ready){l=KS2.space(l)}else{KS2.load();
   // 낱말 = 앞 기호 + 알맹이 + 뒤 기호 (":영", "화(DB", "니다." 처럼 기호가 붙은 낱자도 낱자로 본다)
   const tk=l.split(' ').map(w=>{const m=w.match(/^([^가-힣0-9A-Za-z]*)(.*?)([^가-힣0-9A-Za-z]*)$/);let h=m[1],c=m[2],t=m[3];
     const m2=c.match(/^([가-힣])([(\[].*)$/);if(m2){c=m2[1];t=m2[2]+t} // 화(DB → 화 + (DB
@@ -2366,7 +2452,7 @@ function korSpace(line){
     if(prev!=null&&!o.h&&/에$/.test(prev)&&/^(서|서는|서도|서의|서만|게|게는|게도|게서)$/.test(o.c)){out[out.length-1]+=o.c+o.t;i++;continue} // 시에 서는 → 시에서는
     if(prev!=null&&!o.h&&KS_UNIT.has(o.c)&&/\d$/.test(prev)){out[out.length-1]+=o.c+o.t;i++;continue}
     push(o.w);i++}
-  l=out.join(' ');
+  l=out.join(' ');}
   l=l.replace(/\s+([,.)\]}:;!?])/g,'$1').replace(/([(\[{])\s+/g,'$1')        // 문장부호 앞·여는 괄호 뒤 빈칸
      .replace(/\s*([ㆍ·])\s*/g,'$1')                                           // 영구 ㆍ 준영구 → 영구ㆍ준영구
      .replace(/([0-9A-Za-z])([-@/]) +(?=[0-9A-Za-z])/g,'$1$2').replace(/([0-9A-Za-z]) +([-@])(?=[0-9A-Za-z])/g,'$1$2') // 02- 123, hong @mail
@@ -2514,6 +2600,7 @@ function showSelPop(text,label){
     pt.oninput=()=>{SEL.edited=pt.innerText.replace(/\n$/,'');pv.classList.add('edited');pv.querySelector('.pst').textContent='직접 고침 · 이대로 복사';pv.querySelector('.prs').hidden=false};
     pt.onkeydown=e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){e.preventDefault();copySel()}};
     pv.querySelector('.prs').onclick=prev};
+  SEL.prevFn=prev;
   $$('#selPop [data-pol]').forEach(c=>c.onchange=()=>{S.polish[c.dataset.pol]=c.checked;if(c.dataset.pol==='space'&&c.checked)S.polish.nospace=false;if(c.dataset.pol==='nospace'&&c.checked)S.polish.space=false;$$('#selPop [data-pol]').forEach(x=>x.checked=!!S.polish[x.dataset.pol]);const hb=$('#selPop [data-hzb]');if(hb)hb.hidden=!S.polish.hz;syncHz();store.set('polish',S.polish);prev();if(S.autoCopy)copySel()});
   $('#spOthN')&&($('#spOthN').oninput=e=>{S.polish.othersLen=Math.max(1,+e.target.value||10);store.set('polish',S.polish);prev()});
   $('#spOthU')&&($('#spOthU').onchange=e=>{const c=$('#spOthC'),cu=e.target.value==='__c';c.hidden=!cu;
@@ -2816,6 +2903,7 @@ function bind(){
       rz.onpointerup=()=>{rz.onpointermove=rz.onpointerup=null;rz.classList.remove('on');document.body.classList.remove('rszing');store.set('rw',parseInt(app.style.getPropertyValue('--rwu'))||0);syncTools()}};
     rz.ondblclick=()=>{setW(0);store.set('rw',0)};
   }addEventListener('resize',syncTools);
+  setTimeout(()=>KS2.load(),2500); // 띄어쓰기 사전 미리 받아 두기
   $('#btnLearn').onclick=openLearn;updLearnBadge();loadLearnFile();
   if(learnBackupDue()&&store.get('learnRemind','')!==new Date().toDateString()){store.set('learnRemind',new Date().toDateString());setTimeout(()=>toast('학습 데이터를 7일 넘게 백업하지 않았습니다 — 학습(학사모) → 내보내기'),2500)}
   $('#docQ').oninput=docSearch;

@@ -429,6 +429,13 @@ def index():
     return (STATIC / "index.html").read_text("utf-8")
 
 
+@app.get("/kodict.txt")
+def kodict_txt():
+    """띄어쓰기 정리용 한글 낱말 사전 (화면이 처음 한 번 받아 씀)."""
+    return Response((STATIC / "kodict.txt").read_bytes(), media_type="text/plain; charset=utf-8",
+                    headers={"Cache-Control": "max-age=86400"})
+
+
 @app.get("/helper.js")
 def helper_js():
     return Response((STATIC / "helper.js").read_text("utf-8"), media_type="application/javascript")
