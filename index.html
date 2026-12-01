@@ -84,7 +84,9 @@ aside.left{background:var(--panel);border-right:1px solid var(--line);display:fl
 .lbadge{position:relative}
 .lbadge[data-n]:not([data-n=""])::after{content:attr(data-n);position:absolute;top:1px;right:0;min-width:16px;height:16px;padding:0 4px;border-radius:99px;background:var(--warn);color:#fff;font-size:10px;font-weight:800;line-height:16px;text-align:center}
 .learn .lauto{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12.5px;padding:8px 10px;border:1px solid var(--line);border-radius:10px}
-.learn .lauto>span{color:var(--text-2)}.learn .lauto select{height:26px!important}
+.learn .lauto>span{color:var(--text-2)}.learn .lauto .lbtns{display:flex;gap:6px;flex-wrap:wrap;width:100%}
+.ln .lrn,.learn .lrn-x{flex:0 0 auto;align-self:flex-start;margin-top:2px;height:18px;min-width:18px;padding:0 4px;border-radius:5px;border:0;background:color-mix(in srgb,var(--accent) 18%,transparent);color:var(--accent-ink);font-size:10.5px;font-weight:800;cursor:pointer;line-height:18px;display:inline-block;text-align:center}
+.ln .lrn:hover{background:var(--accent);color:#fff}.learn .lauto select{height:26px!important}
 .learn .lsave{display:flex;gap:8px;align-items:flex-start;font-size:12.5px;line-height:1.5;padding:8px 10px;border-radius:10px;background:var(--panel-2)}
 .learn .lsave svg{width:16px;height:16px;flex:0 0 auto;margin-top:1px;color:var(--accent)}.learn .lsave small{color:var(--text-3)}.learn .lsave .path{word-break:break-all}
 .learn .lsave.warn{background:color-mix(in srgb,var(--warn) 14%,var(--panel))}.learn .lsave.warn svg{color:var(--warn)}
@@ -1216,7 +1218,7 @@ async function loadDocs(selectId){
    나빠지면 바로 이전 버전으로 돌릴 수 있다. 저장: 이 브라우저(PC) 안 (localStorage). */
 const LEARN_FMT='iux-ocr-learn';
 const L=Object.assign({samples:{},versions:[],active:null,hist:[],seq:0},store.get('learn',{}));
-L.auto=Object.assign({on:true,every:10},L.auto||{});
+L.auto=Object.assign({on:true,every:10,apply:true},L.auto||{});
 const IS_WEB=()=>!!window.WEB_API;
 const putLearnFile=debounce(async()=>{if(IS_WEB())return;try{const r=await api('/api/learn',{method:'PUT',json:L});L.fileAt=r.saved_at;L.filePath=r.path;store.set('learn',L);if($('#mLearn')?.classList.contains('on'))renderLearnSave()}catch(e){L.fileErr=e.message}},1500);
 const saveLearn=debounce(()=>{L.savedAt=Date.now();store.set('learn',L);updLearnBadge();putLearnFile()},300);
@@ -1276,13 +1278,36 @@ function mergeRules(base,add){ // 같은 규칙은 횟수를 크게, 같은 원�
   return rs.sort((x,y)=>(y.count||1)-(x.count||1)||x.from.localeCompare(y.from));
 }
 const reEsc=s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+let LRE_PJ=null; // 규칙 끝 뒤에 붙어도 되는 조사 (2000시정백 서를 → 2000시정백서를)
 function applyRules(t,rules){
   if(!rules?.length||t==null)return t;let s=String(t);
-  for(const r of rules.filter(r=>r.on).sort((x,y)=>y.from.length-x.from.length)){
-    const re=new RegExp('(^|[\\s(「"\'])'+r.from.split(' ').map(reEsc).join('\\s+')+'(?=$|[\\s.,!?:;)」"\'])','gm');
+  if(!LRE_PJ)LRE_PJ=[...(typeof KS2!=='undefined'?KS2.PS:[])].sort((a,b)=>b.length-a.length).map(reEsc).join('|')||'의';
+  const END='[\\s.,!?:;)」"\'·ㆍ]';
+  for(const r of rules.filter(r=>r.on).sort((x,y)=>y.from.replace(/\s/g,'').length-x.from.replace(/\s/g,'').length)){
+    const core=[...r.from.replace(/\s+/g,'')].map(reEsc).join('\\s*'); // 띄어쓰기는 무시하고 맞춤
+    if(!core)continue;
+    const re=new RegExp('(^|[\\s(「"\'·ㆍ,])'+core+'(?=$|'+END+'|(?:'+LRE_PJ+')(?=$|'+END+'))','gm');
     s=s.replace(re,(m,p)=>p+r.to);
   }
   return s;
+}
+/* 인식 직후 학습한 고침 적용 — 원래 인식 글은 l.ocr 에 남기고, 바뀐 줄은 l.lrn(버전 번호) 표시 */
+async function learnPage(docId,i,pg){
+  const v=lActive(),r=pg?.result;if(!v||L.auto.apply===false||!r?.lines?.length)return 0;
+  const diverged=r.text!==linesToText(r.lines);let n=0;
+  r.lines.forEach(l=>{const src=l.ocr??l.text,o=applyRules(src,v.rules);if(o!==l.text&&o!==src){l.ocr=src;l.text=o;l.lrn=v.n;n++}});
+  if(!n)return 0;if(!diverged)r.text=linesToText(r.lines);
+  try{await api(`/api/docs/${docId}/pages/${i}`,{method:'PUT',json:{text:r.text,lines:r.lines,...(r.tables?{tables:r.tables}:{})}})}catch(e){}
+  return n;
+}
+async function learnDoc(undo){ // 열린 문서 전체에 지금 적용 / 되돌리기
+  if(!S.doc)return toast('열린 문서가 없습니다');let n=0;
+  for(let i=0;i<S.doc.pages.length;i++){const pg=S.doc.pages[i],r=pg.result;if(!r?.lines)continue;
+    if(undo){let k=0;const dv=r.text!==linesToText(r.lines);r.lines.forEach(l=>{if(l.lrn!=null&&l.ocr!=null){l.text=l.ocr;delete l.lrn;k++}});
+      if(k){if(!dv)r.text=linesToText(r.lines);n+=k;try{await api(`/api/docs/${S.doc.id}/pages/${i}`,{method:'PUT',json:{text:r.text,lines:r.lines,...(r.tables?{tables:r.tables}:{})}})}catch(e){}}}
+    else n+=await learnPage(S.doc.id,i,pg)}
+  renderText();renderThumbs();lHist(undo?`열린 문서 학습 고침 되돌림 (${n}줄)`:`열린 문서에 v${lActive()?.n} 적용 (${n}줄)`);saveLearn();
+  toast(undo?`학습으로 고친 ${n}줄을 원래 인식 글로 되돌렸습니다`:n?`학습한 고침으로 ${n}줄을 고쳤습니다`:'고칠 곳이 없습니다 (규칙과 맞는 글이 없음)');
 }
 function lev(a,b){if(a===b)return 0;const m=b.length;let p=Array.from({length:m+1},(_,j)=>j);for(let i=1;i<=a.length;i++){const c=[i];for(let j=1;j<=m;j++)c[j]=Math.min(p[j]+1,c[j-1]+1,p[j-1]+(a[i-1]===b[j-1]?0:1));p=c}return p[m]}
 /* 성능: 모은 예시에 규칙을 적용했을 때 고쳐야 할 글자 수가 얼마나 줄었나(+) 늘었나(-) */
@@ -1366,6 +1391,8 @@ function renderLearn(){
     ${act&&L.versions.findIndex(v=>v.id===L.active)<L.versions.length-1?`<button class="btn" id="lPrevB">${ic('undo')}이전 버전으로</button>`:''}
     ${act?`<button class="btn" id="lOff">학습 끄기</button>`:''}</div>
   <div class="lauto"><label class="ck"><input type="checkbox" id="lAutoOn" ${L.auto.on?'checked':''}><b>자동 학습</b></label><span>새로 고친 예시가</span><select id="lAutoN" style="width:auto">${[5,10,20,50].map(n=>`<option ${n===L.auto.every?'selected':''}>${n}</option>`).join('')}</select><span>개 모이면 새 버전 · 고침률이 떨어지면 쓰지 않고 이전 버전 유지</span></div>
+  <div class="lauto"><label class="ck"><input type="checkbox" id="lApplyOn" ${L.auto.apply!==false?'checked':''}><b>인식 직후 바로 적용</b></label><span>인식이 끝나면 결과 글에 학습한 고침을 넣고, 바뀐 줄에 <b class="lrn-x">학</b> 표시 (누르면 그 줄만 원래대로)</span>
+    <span class="lbtns"><button class="btn sm" id="lDocApply">${ic('sparkles')}열린 문서에 지금 적용</button><button class="btn sm ghost" id="lDocUndo">${ic('undo')}열린 문서 되돌리기</button></span></div>
   <div class="lsave" id="lSave"></div>
   <p class="muted lnote">인식 글을 고치면(오른쪽 텍스트 줄·선택 팝업·복사될 글) '원래 글 → 고친 글'이 자동으로 모입니다. <b>지금 학습</b>을 누르면 낱말 단위 고침 규칙을 새 버전으로 만들고, 복사할 때 자동으로 적용합니다(팝업의 <b>학습한 고침</b>). 고침률은 모은 예시에 규칙을 적용했을 때 고쳐야 할 글자가 얼마나 줄었는지입니다. 떨어지면 이전 버전으로 바로 돌리세요.</p>
 
@@ -1394,6 +1421,8 @@ function renderLearn(){
   paintIcons(box);renderLearnSave();
   $('#lAutoOn').onchange=e=>{L.auto.on=e.target.checked;lHist(`자동 학습 ${L.auto.on?'켬':'끔'}`);saveLearn();if(L.auto.on)lAutoCheck()};
   $('#lAutoN').onchange=e=>{L.auto.every=+e.target.value;lHist(`자동 학습: 예시 ${L.auto.every}개마다`);saveLearn();lAutoCheck()};
+  $('#lApplyOn').onchange=e=>{L.auto.apply=e.target.checked;lHist(`인식 직후 적용 ${L.auto.apply?'켬':'끔'}`);saveLearn()};
+  $('#lDocApply').onclick=()=>learnDoc(false);$('#lDocUndo').onclick=()=>learnDoc(true);
   $('#lLearn').onclick=lLearnNow;$('#lPrevB')&&($('#lPrevB').onclick=lPrev);$('#lOff')&&($('#lOff').onclick=()=>lUse(null));
   $('#lExpB').onclick=()=>lExport();$('#lImpB').onclick=()=>$('#lImpF').click();$('#lImpF').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f)lImport(f)};
   $$('#learnBody [data-luse]').forEach(b=>b.onclick=()=>lUse(b.dataset.luse));
@@ -1691,7 +1720,7 @@ function renderText(){
   r.lines.forEach((l,i)=>{
     if(prev!==null&&l.block!==prev)h+='<div class="gap"></div>';prev=l.block;
     const lowc=l.conf!=null&&l.conf<LOW;
-    h+=`<div class="ln ${lowc?'low':''} ${i===S.sel?'sel':''}" data-i="${i}"><span class="n">${i+1}</span><div class="tx" contenteditable="plaintext-only" spellcheck="false">${markChecks(l)}</div>${S.polish.hz&&/[\u3400-\u9fff\uf900-\ufaff]/.test(l.text)?`<div class="hzr" title="한자 → 한글 (복사할 때 이 글이 들어갑니다)">${esc(hz2ko(l.text,S.polish.hzBoth?'both':'ko'))}</div>`:''}<span class="cf ${l.conf==null?'none':lowc?'low':''} ${l.second?'sec':''}" ${l.second?`title="2차 인식으로 고친 줄 (처음 인식: ${esc(l.text_1st||'')} · 신뢰도 ${Math.round(l.conf_1st||0)})"`:''}>${l.conf==null?'-':Math.round(l.conf)}</span><button class="cp" title="이 줄 복사">${ic('copy')}</button></div>`;
+    h+=`<div class="ln ${lowc?'low':''} ${i===S.sel?'sel':''}" data-i="${i}"><span class="n">${i+1}</span>${l.lrn!=null&&l.ocr!=null?`<button class="lrn" data-lrn="${i}" title="학습 v${l.lrn}으로 고친 줄 — 원래 인식: ${esc(l.ocr)} (누르면 이 줄만 되돌림)">학</button>`:''}<div class="tx" contenteditable="plaintext-only" spellcheck="false">${markChecks(l)}</div>${S.polish.hz&&/[\u3400-\u9fff\uf900-\ufaff]/.test(l.text)?`<div class="hzr" title="한자 → 한글 (복사할 때 이 글이 들어갑니다)">${esc(hz2ko(l.text,S.polish.hzBoth?'both':'ko'))}</div>`:''}<span class="cf ${l.conf==null?'none':lowc?'low':''} ${l.second?'sec':''}" ${l.second?`title="2차 인식으로 고친 줄 (처음 인식: ${esc(l.text_1st||'')} · 신뢰도 ${Math.round(l.conf_1st||0)})"`:''}>${l.conf==null?'-':Math.round(l.conf)}</span><button class="cp" title="이 줄 복사">${ic('copy')}</button></div>`;
   });
   h+='</div>';
   const nt=(r.tables||[]).length;
@@ -1704,6 +1733,8 @@ function renderText(){
     tx.onfocus=()=>{if(S.sel!==i)selectLine(i)};
     tx.onmousedown=()=>{if(S.autoCopy)setTimeout(()=>{const sl=getSelection();if(!sl||sl.isCollapsed)copyLine(i,el)},0)};
     el.querySelector('.cp').onclick=e=>{e.stopPropagation();selectLine(i);copyLine(i,el)};
+    const lb=el.querySelector('.lrn');if(lb)lb.onclick=e=>{e.stopPropagation();const r=curPage().result,l=r.lines[i];if(l.ocr==null)return;
+      const dv=r.text!==linesToText(r.lines);l.text=l.ocr;delete l.lrn;if(!dv)r.text=linesToText(r.lines);savePage();renderText();toast('이 줄을 원래 인식 글로 되돌렸습니다')};
     tx.oninput=()=>{setLineText(i,tx.innerText.replace(/\n/g,' '),'list');if(SEL.line===i&&$('#spText'))$('#spText').value=r.lines[i].text};
     tx.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();const n=$(`.ln[data-i="${i+1}"] .tx`);n?.focus()}};
   });
@@ -1803,7 +1834,7 @@ async function runOcr(indices){
     if(multi&&here()){S.page=i;S.sel=-1;S.view='image';renderThumbs();renderViewer();renderText();$(`#thumbs .th[data-i="${i}"]`)?.scrollIntoView({block:'nearest',behavior:'smooth'})}
     if(here())setThumbRunning(i);
     $('#runPage').innerHTML=ic('loader','spin')+(multi?`인식 중 ${done+1}/${indices.length}`:'인식 중…');
-    try{const pg=await api(`/api/docs/${doc.id}/ocr`,{json:ocrPayload(i)});doc.pages[i]=pg;if(here())S.doc.pages[i]=pg;if(pg.result?.pre?.rotate_fixed)rotN++}
+    try{const pg=await api(`/api/docs/${doc.id}/ocr`,{json:ocrPayload(i)});await learnPage(doc.id,i,pg);doc.pages[i]=pg;if(here())S.doc.pages[i]=pg;if(pg.result?.pre?.rotate_fixed)rotN++}
     catch(e){fails++;if(fails<=3)toast(`${i+1}페이지: ${e.message}`,true)}
     done++;setRunning(true,done/indices.length);
     if(here()){if(i===S.page){S.view='proc';S.sel=-1;renderViewer();renderText()}renderThumbs()}
@@ -2250,7 +2281,7 @@ async function processDoc(docId,onlyKeys,opt={}){
         continue}
       if(i<0||(doc.pages[i].result&&!opt.redo))continue;
       if(here()){S.page=i;S.sel=-1;S.view='image';renderViewer();renderText();setThumbRunning(i);$(`#thumbs .th[data-i="${i}"]`)?.scrollIntoView({block:'nearest'})}
-      try{const pg=await api(`/api/docs/${docId}/ocr`,{json:ocrPayload(i)});doc.pages[i]=pg;st.pages++;if(pg.result?.pre?.rotate_fixed)st.rot++;
+      try{const pg=await api(`/api/docs/${docId}/ocr`,{json:ocrPayload(i)});await learnPage(docId,i,pg);doc.pages[i]=pg;st.pages++;if(pg.result?.pre?.rotate_fixed)st.rot++;
         if(here()){S.doc.pages[i]=pg;if(S.page===i){S.view='proc';renderViewer();renderText()}renderThumbs()}}
       catch(e){st.fails++;if(st.fails<=3)toast(`${i+1}쪽: ${e.message}`,true)}
     }
@@ -2841,7 +2872,7 @@ async function runDocs(ids){
   for(const[id,i]of jobs){
     if(S.stop)break;
     if(S.doc?.id===id)setThumbRunning(i);
-    try{const pg=await api(`/api/docs/${id}/ocr`,{json:ocrPayload(i)});touched.add(id);if(S.doc?.id===id){S.doc.pages[i]=pg;renderThumbs();if(i===S.page){S.view='proc';renderViewer();renderText()}}}
+    try{const pg=await api(`/api/docs/${id}/ocr`,{json:ocrPayload(i)});await learnPage(id,i,pg);touched.add(id);if(S.doc?.id===id){S.doc.pages[i]=pg;renderThumbs();if(i===S.page){S.view='proc';renderViewer();renderText()}}}
     catch(e){fails++;if(fails<=3)toast(`인식 실패: ${e.message}`,true)}
     done++;setRunning(true,done/jobs.length);$('#runPage').innerHTML=ic('loader','spin')+`인식 중 ${done}/${jobs.length}`;
     if(done%3===0)loadDocs();
